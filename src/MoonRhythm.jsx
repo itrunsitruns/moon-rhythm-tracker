@@ -7,6 +7,11 @@ import { getDailyDraw, getPersonalSeed } from "./tarot";
 import { ReferenceBlock, ScienceEntry, SciencePage, ScienceNavContext, REF_GROUPS } from "./Reference";
 import FertilityNotice from "./FertilityNotice";
 import { IntakeCard, SummaryCard, BookingCard, buildSummary, intakeHasContra, DEFAULT_SUMMARY_FIELDS } from "./Intake";
+import {
+  addDays, dayStart, daysBetween, fmt, isoDate, parseLocal,
+  getPhase, getCycleDay, getCycleStart, getPrevPhase, getFertilityLevel,
+  normalizeCycleLen, isValidDateString, getOvulationDay, isInFertileWindow,
+} from "./cycle";
 
 // Fasting is shown as a *reference rhythm* (max 16h) for everyone. Anything
 // longer only exists as the user's own per-phase goal (Settings), and goals
@@ -67,71 +72,15 @@ function phaseDefaultHours(phase) {
 
 // Checks the estimated fertile window before the follicular days, matching getPhase.
 function getFastingAdvice(cycleDay, cycleLen, t) {
-  const ovDay = cycleLen - 14;
+  const ovDay = getOvulationDay(cycleLen);
   if (cycleDay <= 5) return { fast: t("fast.menstrual"), tip: t("tip.menstrual"), defaultH: 12 };
-  if (cycleDay >= ovDay - 5 && cycleDay <= ovDay + 1) return { fast: t("fast.ovulation"), tip: t("tip.ovulation"), defaultH: 12 };
+  if (isInFertileWindow(cycleDay, cycleLen)) return { fast: t("fast.ovulation"), tip: t("tip.ovulation"), defaultH: 12 };
   if (cycleDay <= 10) return { fast: t("fast.follicular_gold"), tip: t("tip.follicular_gold"), defaultH: 16 };
   if (cycleDay < ovDay - 5) return { fast: t("fast.follicular_late"), tip: t("tip.follicular_late"), defaultH: 16 };
   return { fast: t("fast.luteal"), tip: t("tip.luteal"), defaultH: 12 };
 }
 
-// ── Utilities ──
-function addDays(date, n) { const d = new Date(date); d.setDate(d.getDate() + n); return d; }
-// Whole calendar days from a to b. Both are snapped to local midnight first;
-// rounding raw milliseconds made every afternoon count as the next day.
-function dayStart(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
-function daysBetween(a, b) { return Math.round((dayStart(b) - dayStart(a)) / 86400000); }
-function fmt(d) { return `${d.getMonth() + 1}/${d.getDate()}`; }
-function isoDate(d) { return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
-function parseLocal(s) { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); }
-
-function getPhase(date, periodStart, cycleLen) {
-  const start = new Date(periodStart);
-  const diff = daysBetween(start, date);
-  if (diff < 0) return "safe";
-  const day = (diff % cycleLen) + 1;
-  const ovDay = cycleLen - 14;
-  if (day <= 5) return "menstrual";
-  if (day >= ovDay - 5 && day <= ovDay + 1) return "ovulation";
-  if (day <= 10) return "follicular_gold";
-  if (day < ovDay - 5) return "follicular_late";
-  if (day > ovDay + 1) return "luteal";
-  return "safe";
-}
-
-function getCycleDay(date, periodStart, cycleLen) {
-  const start = new Date(periodStart);
-  const diff = daysBetween(start, date);
-  if (diff < 0) return null;
-  return (diff % cycleLen) + 1;
-}
-
-// Start date of the cycle that contains `date` (falls back to periodStart before tracking began)
-function getCycleStart(date, periodStart, cycleLen) {
-  const start = new Date(periodStart);
-  const diff = daysBetween(start, date);
-  if (diff < 0) return start;
-  return addDays(start, Math.floor(diff / cycleLen) * cycleLen);
-}
-// Walk backwards from cycle day `day` to find the phase that came before this one
-function getPrevPhase(day, periodStart, cycleLen) {
-  const cur = getPhase(addDays(periodStart, day - 1), periodStart, cycleLen);
-  for (let k = 1; k < cycleLen; k++) {
-    const d = ((day - 1 - k) % cycleLen + cycleLen) % cycleLen;
-    const ph = getPhase(addDays(periodStart, d), periodStart, cycleLen);
-    if (ph !== cur) return ph;
-  }
-  return null;
-}
-// Calendar-method estimate, deliberately coarse (no percentages):
-// "high" inside the estimated fertile window (5 days before → 1 day after the
-// estimated ovulation day), "low" outside it, "none" before tracking began.
-function getFertilityLevel(date, periodStart, cycleLen) {
-  const day = getCycleDay(date, periodStart, cycleLen);
-  if (!day) return "none";
-  const ovDay = cycleLen - 14;
-  return day >= ovDay - 5 && day <= ovDay + 1 ? "high" : "low";
-}
+// ── Utilities: date and cycle calculations live in ./cycle ──
 
 // ── Ovulation reference signals from BBT/mucus ──
 // Reference only, never "detected ovulation": egg-white mucus tends to appear
@@ -252,7 +201,7 @@ function MoonDisc({ cycleStart, cycleLen, today, flags, selectedDay, onSelectDay
   }
   if (selectedSeg) segments.push(selectedSeg); // draw the popped wedge on top
   // Small dot on the estimated ovulation day, so the 7-day window isn't read as "7 days of ovulation".
-  const ovIdx = cycleLen - 14 - 1;
+  const ovIdx = getOvulationDay(cycleLen) - 1;
   if (ovIdx >= 0) {
     const ovMid = (((ovIdx + 0.5) / cycleLen) * 360 - 90) * Math.PI / 180;
     segments.push(<circle key="ov-dot" cx={cx + (r + 9) * Math.cos(ovMid)} cy={cy + (r + 9) * Math.sin(ovMid)} r={3.2} fill="#FF6B6B" stroke="#0A0A0F" strokeWidth={1} pointerEvents="none" />);
@@ -375,10 +324,24 @@ function AstroCard() {
 // ══════════════════════════════════
 // ── Daily Tarot card ──
 // ══════════════════════════════════
+// Local calendar date, re-checked once a minute and when the app comes back
+// to the foreground, so a page left open past midnight moves to the new day.
+function useLocalDay() {
+  const [day, setDay] = useState(() => isoDate(new Date()));
+  useEffect(() => {
+    const check = () => setDay(isoDate(new Date()));
+    const id = setInterval(check, 60000);
+    document.addEventListener("visibilitychange", check);
+    return () => { clearInterval(id); document.removeEventListener("visibilitychange", check); };
+  }, []);
+  return day;
+}
+
 function TarotCard() {
   const { t, lang } = useLang();
   const [seed] = useState(getPersonalSeed);
-  const draw = useMemo(() => getDailyDraw(new Date(), seed), [seed]);
+  const day = useLocalDay();
+  const draw = useMemo(() => getDailyDraw(parseLocal(day), seed), [seed, day]);
   const [revealedDay, setRevealedDay] = useLocalStorage("moon-tarotRevealed", "");
   const revealed = revealedDay === draw.dayKey;
 
@@ -542,10 +505,10 @@ function deepKey(phase) {
 }
 
 // Which "what the body may show" bucket a cycle day falls in. Anchored to
-// ovulation (cycleLen - 14) so it stays sensible for cycles other than 28 days.
+// ovulation (getOvulationDay in ./cycle) so it stays sensible for cycles other than 28 days.
 function bodyKeyFor(day, cycleLen) {
   if (!day) return null;
-  const ov = cycleLen - 14;
+  const ov = getOvulationDay(cycleLen);
   if (day === 1) return "d1";
   if (day === 2) return "d2";
   if (day <= 5 && day < ov - 5) return "d3_5";
@@ -1003,7 +966,7 @@ function GuideView() {
 function DatePickerField({ value, onChange, accent }) {
   const { t } = useLang();
   const [open, setOpen] = useState(false);
-  const hasValue = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const hasValue = isValidDateString(value);
   const selected = hasValue ? parseLocal(value) : new Date();
   const [year, setYear] = useState(selected.getFullYear());
   const [month, setMonth] = useState(selected.getMonth());
@@ -1091,7 +1054,7 @@ function ExploreCard({ day, cycleStart, cycleLen, today, flags, logs, onClose, o
   const fa = getFastingAdvice(day, cycleLen, t);
   const fertLevel = getFertilityLevel(date, cycleStart, cycleLen);
   const log = logs[isoDate(date)];
-  const ovDay = cycleLen - 14;
+  const ovDay = getOvulationDay(cycleLen);
   const navBtn = { background: "transparent", color: "#aaa", border: "1px solid #2a2a3e", borderRadius: 6, padding: "6px 12px", fontSize: 13, cursor: "pointer", fontFamily: "monospace" };
   return (
     <div style={{ background: cfg.bg, border: `1px solid #FFD24A66`, borderRadius: 12, padding: 16, marginBottom: 12 }}>
@@ -1155,10 +1118,11 @@ function ExploreCard({ day, cycleStart, cycleLen, today, flags, logs, onClose, o
 export default function MoonRhythm() {
   const { t, lang, toggle: toggleLang } = useLang();
 
-  const [cycleLen, setCycleLen] = useLocalStorage("moon-cycleLen", 28);
+  const [storedCycleLen, setCycleLen] = useLocalStorage("moon-cycleLen", 28);
+  const cycleLen = normalizeCycleLen(storedCycleLen); // always 21–40
   // No made-up default: until the user enters a date, nothing is estimated.
   const [periodStart, setPeriodStart] = useLocalStorage("moon-periodStart", null);
-  const hasCycle = typeof periodStart === "string" && /^\d{4}-\d{2}-\d{2}$/.test(periodStart);
+  const hasCycle = isValidDateString(periodStart); // an invalid date counts as not set
   const [goals, setGoals] = useLocalStorage("moon-goals", ["fasting"]);
   const [logs, setLogs] = useLocalStorage("moon-logs", {});
   const [intake, setIntake] = useLocalStorage("moon-intake", null);
@@ -1243,7 +1207,7 @@ export default function MoonRhythm() {
   const todayCfg = PHASE_CONFIG[todayPhase];
   const todayMoon = getMoonPhase(today, t);
   const fertLevel = getFertilityLevel(today, pStart, cycleLen);
-  const ovDay = cycleLen - 14;
+  const ovDay = getOvulationDay(cycleLen);
   const ovDate = addDays(cycleStart, ovDay - 1); // ovulation of the current cycle
   const dangerStart = addDays(ovDate, -5);
   const dangerEnd = addDays(ovDate, 1);
@@ -1435,7 +1399,7 @@ export default function MoonRhythm() {
                 <div style={{ display: "flex", gap: 2, alignItems: "center", height: 14, marginBottom: 8 }} aria-hidden="true">
                   {Array.from({ length: cycleLen }, (_, i) => {
                     const d = i + 1;
-                    const inWin = d >= ovDay - 5 && d <= ovDay + 1;
+                    const inWin = isInFertileWindow(d, cycleLen);
                     const isT = d === todayCycleDay;
                     return <div key={i} style={{
                       flex: 1, height: isT ? 14 : 8, borderRadius: 2,

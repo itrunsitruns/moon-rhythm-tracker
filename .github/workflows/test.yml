@@ -1,0 +1,31 @@
+name: Test
+
+# Golden-path checks (docs/moonyou-golden-path-lean.md): rule check, unit
+# tests and build, in three time zones, on every push and pull request.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tz: ["Asia/Taipei", "America/Los_Angeles", "UTC"]
+    env:
+      TZ: ${{ matrix.tz }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # Vitest 5 and jsdom 31 need Node 22 or newer.
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check:rules
+      - run: npm test
+      - run: npm run build
