@@ -10,7 +10,7 @@ import { IntakeCard, SummaryCard, BookingCard, buildSummary, intakeHasContra, DE
 import {
   addDays, dayStart, daysBetween, fmt, isoDate, parseLocal,
   getPhase, getCycleDay, getCycleStart, getPrevPhase, getFertilityLevel,
-  normalizeCycleLen, isValidDateString,
+  normalizeCycleLen, isValidDateString, getOvulationDay, isInFertileWindow,
 } from "./cycle";
 
 // Fasting is shown as a *reference rhythm* (max 16h) for everyone. Anything
@@ -72,9 +72,9 @@ function phaseDefaultHours(phase) {
 
 // Checks the estimated fertile window before the follicular days, matching getPhase.
 function getFastingAdvice(cycleDay, cycleLen, t) {
-  const ovDay = cycleLen - 14;
+  const ovDay = getOvulationDay(cycleLen);
   if (cycleDay <= 5) return { fast: t("fast.menstrual"), tip: t("tip.menstrual"), defaultH: 12 };
-  if (cycleDay >= ovDay - 5 && cycleDay <= ovDay + 1) return { fast: t("fast.ovulation"), tip: t("tip.ovulation"), defaultH: 12 };
+  if (isInFertileWindow(cycleDay, cycleLen)) return { fast: t("fast.ovulation"), tip: t("tip.ovulation"), defaultH: 12 };
   if (cycleDay <= 10) return { fast: t("fast.follicular_gold"), tip: t("tip.follicular_gold"), defaultH: 16 };
   if (cycleDay < ovDay - 5) return { fast: t("fast.follicular_late"), tip: t("tip.follicular_late"), defaultH: 16 };
   return { fast: t("fast.luteal"), tip: t("tip.luteal"), defaultH: 12 };
@@ -201,7 +201,7 @@ function MoonDisc({ cycleStart, cycleLen, today, flags, selectedDay, onSelectDay
   }
   if (selectedSeg) segments.push(selectedSeg); // draw the popped wedge on top
   // Small dot on the estimated ovulation day, so the 7-day window isn't read as "7 days of ovulation".
-  const ovIdx = cycleLen - 14 - 1;
+  const ovIdx = getOvulationDay(cycleLen) - 1;
   if (ovIdx >= 0) {
     const ovMid = (((ovIdx + 0.5) / cycleLen) * 360 - 90) * Math.PI / 180;
     segments.push(<circle key="ov-dot" cx={cx + (r + 9) * Math.cos(ovMid)} cy={cy + (r + 9) * Math.sin(ovMid)} r={3.2} fill="#FF6B6B" stroke="#0A0A0F" strokeWidth={1} pointerEvents="none" />);
@@ -505,10 +505,10 @@ function deepKey(phase) {
 }
 
 // Which "what the body may show" bucket a cycle day falls in. Anchored to
-// ovulation (cycleLen - 14) so it stays sensible for cycles other than 28 days.
+// ovulation (getOvulationDay in ./cycle) so it stays sensible for cycles other than 28 days.
 function bodyKeyFor(day, cycleLen) {
   if (!day) return null;
-  const ov = cycleLen - 14;
+  const ov = getOvulationDay(cycleLen);
   if (day === 1) return "d1";
   if (day === 2) return "d2";
   if (day <= 5 && day < ov - 5) return "d3_5";
@@ -1054,7 +1054,7 @@ function ExploreCard({ day, cycleStart, cycleLen, today, flags, logs, onClose, o
   const fa = getFastingAdvice(day, cycleLen, t);
   const fertLevel = getFertilityLevel(date, cycleStart, cycleLen);
   const log = logs[isoDate(date)];
-  const ovDay = cycleLen - 14;
+  const ovDay = getOvulationDay(cycleLen);
   const navBtn = { background: "transparent", color: "#aaa", border: "1px solid #2a2a3e", borderRadius: 6, padding: "6px 12px", fontSize: 13, cursor: "pointer", fontFamily: "monospace" };
   return (
     <div style={{ background: cfg.bg, border: `1px solid #FFD24A66`, borderRadius: 12, padding: 16, marginBottom: 12 }}>
@@ -1207,7 +1207,7 @@ export default function MoonRhythm() {
   const todayCfg = PHASE_CONFIG[todayPhase];
   const todayMoon = getMoonPhase(today, t);
   const fertLevel = getFertilityLevel(today, pStart, cycleLen);
-  const ovDay = cycleLen - 14;
+  const ovDay = getOvulationDay(cycleLen);
   const ovDate = addDays(cycleStart, ovDay - 1); // ovulation of the current cycle
   const dangerStart = addDays(ovDate, -5);
   const dangerEnd = addDays(ovDate, 1);
@@ -1399,7 +1399,7 @@ export default function MoonRhythm() {
                 <div style={{ display: "flex", gap: 2, alignItems: "center", height: 14, marginBottom: 8 }} aria-hidden="true">
                   {Array.from({ length: cycleLen }, (_, i) => {
                     const d = i + 1;
-                    const inWin = d >= ovDay - 5 && d <= ovDay + 1;
+                    const inWin = isInFertileWindow(d, cycleLen);
                     const isT = d === todayCycleDay;
                     return <div key={i} style={{
                       flex: 1, height: isT ? 14 : 8, borderRadius: 2,

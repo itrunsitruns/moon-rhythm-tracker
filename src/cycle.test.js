@@ -9,7 +9,7 @@ import { describe, test, expect } from "vitest";
 import {
   addDays, daysBetween, isoDate, parseLocal,
   getPhase, getCycleDay, getCycleStart, getFertilityLevel,
-  normalizeCycleLen, isValidDateString,
+  normalizeCycleLen, isValidDateString, getOvulationDay, isInFertileWindow,
 } from "./cycle";
 
 const START = parseLocal("2026-01-01");
@@ -115,6 +115,21 @@ describe("every cycle length 21–40", () => {
       expect(high[0]).toBe(ov - 5);
       expect(high[high.length - 1]).toBe(ov + 1);
     }
+  });
+});
+
+describe("getOvulationDay / isInFertileWindow (the one definition)", () => {
+  test("agree with getFertilityLevel for every cycle length and day", () => {
+    for (let len = 21; len <= 40; len++) {
+      expect(getOvulationDay(len)).toBe(len - 14);
+      for (let d = 1; d <= len; d++) {
+        expect(isInFertileWindow(d, len)).toBe(getFertilityLevel(dayN(d), START, len) === "high");
+      }
+    }
+  });
+  test("invalid cycleLen uses the normalised length", () => {
+    expect(getOvulationDay(0)).toBe(14);
+    expect(getOvulationDay(99)).toBe(26);
   });
 });
 

@@ -31,6 +31,17 @@ function parseLocal(s) {
   const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d);
 }
 
+// The one definition of the estimated ovulation day and fertile window
+// (calendar method): ovulation on cycle day cycleLen − 14; window from
+// 5 days before to 1 day after it (7 days).
+function getOvulationDay(cycleLen) {
+  return normalizeCycleLen(cycleLen) - 14;
+}
+function isInFertileWindow(day, cycleLen) {
+  const ovDay = getOvulationDay(cycleLen);
+  return day >= ovDay - 5 && day <= ovDay + 1;
+}
+
 function getPhase(date, periodStart, cycleLen) {
   cycleLen = normalizeCycleLen(cycleLen);
   const start = new Date(periodStart);
@@ -109,6 +120,7 @@ function getReminderDates({ periodStart, cycleLen, numCycles }) {
 }
 
 export {
+  getOvulationDay, isInFertileWindow,
   getReminderDates,
   CYCLE_MIN, CYCLE_MAX, CYCLE_DEFAULT, normalizeCycleLen, isValidDateString,
   addDays, dayStart, daysBetween, fmt, isoDate, parseLocal,
