@@ -1,0 +1,188 @@
+// Pins down the CURRENT behaviour of src/cycle.js (step 3 of
+// docs/moonyou-golden-path-lean.md). Nothing here changes the logic.
+// Tests whose name says 「現況，待決定」 record behaviour that has not been
+// decided on purpose yet; when it is decided, change the code and the test
+// together and say why.
+//
+// Run in three time zones with `npm run test:tz`; results must be identical.
+import { describe, test, expect } from "vitest";
+import {
+  addDays, daysBetween, isoDate, parseLocal,
+  getPhase, getCycleDay, getCycleStart, getFertilityLevel,
+} from "./cycle";
+
+const START = parseLocal("2026-01-01");
+const dayN = (n) => addDays(START, n - 1); // date of cycle day n in the first cycle
+
+function phasesFor(cycleLen) {
+  const out = {};
+  for (let d = 1; d <= cycleLen; d++) {
+    out[d] = {
+      phase: getPhase(dayN(d), START, cycleLen),
+      fert: getFertilityLevel(dayN(d), START, cycleLen),
+    };
+  }
+  return out;
+}
+
+describe("28-day cycle", () => {
+  const p = phasesFor(28);
+  test("days 1–5 menstrual, fertility low", () => {
+    for (let d = 1; d <= 5; d++) expect(p[d]).toEqual({ phase: "menstrual", fert: "low" });
+  });
+  test("days 6–8 follicular_gold, fertility low", () => {
+    for (let d = 6; d <= 8; d++) expect(p[d]).toEqual({ phase: "follicular_gold", fert: "low" });
+  });
+  test("days 9–15 ovulation, fertility high (window = ovulation day 14, −5 … +1)", () => {
+    for (let d = 9; d <= 15; d++) expect(p[d]).toEqual({ phase: "ovulation", fert: "high" });
+  });
+  test("days 16–28 luteal, fertility low", () => {
+    for (let d = 16; d <= 28; d++) expect(p[d]).toEqual({ phase: "luteal", fert: "low" });
+  });
+  test("day 29 (2026-01-29) wraps to day 1 of the next cycle", () => {
+    const d = parseLocal("2026-01-29");
+    expect(getCycleDay(d, START, 28)).toBe(1);
+    expect(getPhase(d, START, 28)).toBe("menstrual");
+    expect(isoDate(getCycleStart(d, START, 28))).toBe("2026-01-29");
+  });
+  test("getCycleStart inside the first cycle is the period start", () => {
+    expect(isoDate(getCycleStart(dayN(20), START, 28))).toBe("2026-01-01");
+  });
+});
+
+describe("dates before the period start", () => {
+  const before = parseLocal("2025-12-31");
+  test("phase safe, fertility none, cycle day null", () => {
+    expect(getPhase(before, START, 28)).toBe("safe");
+    expect(getFertilityLevel(before, START, 28)).toBe("none");
+    expect(getCycleDay(before, START, 28)).toBeNull();
+  });
+  test("getCycleStart falls back to the period start", () => {
+    expect(isoDate(getCycleStart(before, START, 28))).toBe("2026-01-01");
+  });
+});
+
+describe("40-day cycle", () => {
+  const p = phasesFor(40);
+  test("ovulation day 26, fertile window days 21–27", () => {
+    for (let d = 1; d <= 40; d++) {
+      expect(p[d].fert).toBe(d >= 21 && d <= 27 ? "high" : "low");
+    }
+    for (let d = 21; d <= 27; d++) expect(p[d].phase).toBe("ovulation");
+  });
+  test("days 6–10 follicular_gold, 11–20 follicular_late, 28–40 luteal", () => {
+    for (let d = 6; d <= 10; d++) expect(p[d].phase).toBe("follicular_gold");
+    for (let d = 11; d <= 20; d++) expect(p[d].phase).toBe("follicular_late");
+    for (let d = 28; d <= 40; d++) expect(p[d].phase).toBe("luteal");
+  });
+});
+
+describe("21-day cycle (shortest)", () => {
+  const p = phasesFor(21);
+  test("ovulation day 7, fertile window days 2–8", () => {
+    for (let d = 1; d <= 21; d++) {
+      expect(p[d].fert).toBe(d >= 2 && d <= 8 ? "high" : "low");
+    }
+  });
+  test("現況，待決定：days 2–5 are menstrual by phase but fertility high", () => {
+    for (let d = 2; d <= 5; d++) expect(p[d]).toEqual({ phase: "menstrual", fert: "high" });
+  });
+  test("現況，待決定：the same overlap for 22, 23, 24 days; none from 25 up", () => {
+    const overlap = (len) => {
+      const q = phasesFor(len);
+      return Object.keys(q).map(Number)
+        .filter((d) => q[d].phase === "menstrual" && q[d].fert === "high");
+    };
+    expect(overlap(22)).toEqual([3, 4, 5]);
+    expect(overlap(23)).toEqual([4, 5]);
+    expect(overlap(24)).toEqual([5]);
+    for (let len = 25; len <= 40; len++) expect(overlap(len)).toEqual([]);
+  });
+});
+
+describe("every cycle length 21–40", () => {
+  test("ovulation day = cycleLen − 14 and the fertile window is 7 days", () => {
+    for (let len = 21; len <= 40; len++) {
+      const high = [];
+      for (let d = 1; d <= len; d++) {
+        if (getFertilityLevel(dayN(d), START, len) === "high") high.push(d);
+      }
+      const ov = len - 14;
+      expect(high.length).toBe(7);
+      expect(high[0]).toBe(ov - 5);
+      expect(high[high.length - 1]).toBe(ov + 1);
+    }
+  });
+});
+
+describe("time of day", () => {
+  test("00:00, 12:00 and 23:59 of the same day give the same cycle day", () => {
+    for (const len of [21, 28, 40]) {
+      for (let n = 0; n < 90; n++) {
+        const base = addDays(START, n);
+        const at = (h, m) => { const x = new Date(base); x.setHours(h, m, 0, 0); return x; };
+        const want = getCycleDay(at(0, 0), START, len);
+        expect(getCycleDay(at(12, 0), START, len)).toBe(want);
+        expect(getCycleDay(at(23, 59), START, len)).toBe(want);
+      }
+    }
+  });
+});
+
+describe("time zones", () => {
+  // These values must be the same whatever TZ the tests run in
+  // (`npm run test:tz` runs Asia/Taipei, America/Los_Angeles, UTC).
+  test("a full year of 28-day cycle days and dates", () => {
+    const days = [];
+    for (let n = 0; n < 365; n++) days.push(getCycleDay(addDays(START, n), START, 28));
+    expect(days.slice(0, 30)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+      21, 22, 23, 24, 25, 26, 27, 28, 1, 2,
+    ]);
+    days.forEach((d, n) => expect(d).toBe((n % 28) + 1));
+    expect(isoDate(getCycleStart(parseLocal("2026-12-07"), START, 28))).toBe("2026-12-03") // 2026-01-01 + 12 × 28 days;
+  });
+  test("addDays + isoDate stays continuous across DST changes", () => {
+    for (const from of ["2026-03-01", "2026-10-25"]) {
+      let d = parseLocal(from);
+      for (let i = 0; i < 14; i++) {
+        const next = addDays(d, 1);
+        expect(daysBetween(d, next)).toBe(1);
+        expect(isoDate(parseLocal(isoDate(next)))).toBe(isoDate(next));
+        d = next;
+      }
+    }
+    expect(isoDate(addDays(parseLocal("2026-03-07"), 2))).toBe("2026-03-09");
+    expect(isoDate(addDays(parseLocal("2026-10-31"), 2))).toBe("2026-11-02");
+  });
+});
+
+describe("edge inputs — 現況，待決定", () => {
+  const d4 = dayN(4);
+  // cycleLen 0: diff % 0 is NaN. Nothing throws; the app would show no phase
+  // colour ("safe"), cycle day NaN, and getCycleStart an Invalid Date.
+  test("現況，待決定：cycleLen 0 → safe / NaN / none / Invalid Date", () => {
+    expect(getPhase(d4, START, 0)).toBe("safe");
+    expect(getCycleDay(d4, START, 0)).toBeNaN();
+    expect(getFertilityLevel(d4, START, 0)).toBe("none");
+    expect(Number.isNaN(getCycleStart(d4, START, 0).getTime())).toBe(true);
+  });
+  test("現況，待決定：cycleLen NaN → same as 0", () => {
+    expect(getPhase(d4, START, NaN)).toBe("safe");
+    expect(getCycleDay(d4, START, NaN)).toBeNaN();
+    expect(getFertilityLevel(d4, START, NaN)).toBe("none");
+    expect(Number.isNaN(getCycleStart(d4, START, NaN).getTime())).toBe(true);
+  });
+  // cycleLen −5: no NaN, but meaningless numbers: day 4 still says
+  // "menstrual", and getCycleStart jumps 5 days *forward* to 2026-01-06.
+  test("現況，待決定：cycleLen −5 → plausible-looking but wrong values", () => {
+    expect(getPhase(d4, START, -5)).toBe("menstrual");
+    expect(getCycleDay(d4, START, -5)).toBe(4);
+    expect(getFertilityLevel(d4, START, -5)).toBe("low");
+    expect(isoDate(getCycleStart(d4, START, -5))).toBe("2026-01-06");
+  });
+  // parseLocal does not validate: month 13 / day 45 rolls over silently.
+  test("現況，待決定：parseLocal('2026-13-45') silently becomes 2027-02-14", () => {
+    expect(isoDate(parseLocal("2026-13-45"))).toBe("2027-02-14");
+  });
+});
