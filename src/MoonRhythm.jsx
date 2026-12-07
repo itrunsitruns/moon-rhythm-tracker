@@ -10,6 +10,7 @@ import { IntakeCard, SummaryCard, BookingCard, buildSummary, intakeHasContra, DE
 import {
   addDays, dayStart, daysBetween, fmt, isoDate, parseLocal,
   getPhase, getCycleDay, getCycleStart, getPrevPhase, getFertilityLevel,
+  normalizeCycleLen, isValidDateString,
 } from "./cycle";
 
 // Fasting is shown as a *reference rhythm* (max 16h) for everyone. Anything
@@ -951,7 +952,7 @@ function GuideView() {
 function DatePickerField({ value, onChange, accent }) {
   const { t } = useLang();
   const [open, setOpen] = useState(false);
-  const hasValue = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const hasValue = isValidDateString(value);
   const selected = hasValue ? parseLocal(value) : new Date();
   const [year, setYear] = useState(selected.getFullYear());
   const [month, setMonth] = useState(selected.getMonth());
@@ -1103,10 +1104,11 @@ function ExploreCard({ day, cycleStart, cycleLen, today, flags, logs, onClose, o
 export default function MoonRhythm() {
   const { t, lang, toggle: toggleLang } = useLang();
 
-  const [cycleLen, setCycleLen] = useLocalStorage("moon-cycleLen", 28);
+  const [storedCycleLen, setCycleLen] = useLocalStorage("moon-cycleLen", 28);
+  const cycleLen = normalizeCycleLen(storedCycleLen); // always 21–40
   // No made-up default: until the user enters a date, nothing is estimated.
   const [periodStart, setPeriodStart] = useLocalStorage("moon-periodStart", null);
-  const hasCycle = typeof periodStart === "string" && /^\d{4}-\d{2}-\d{2}$/.test(periodStart);
+  const hasCycle = isValidDateString(periodStart); // an invalid date counts as not set
   const [goals, setGoals] = useLocalStorage("moon-goals", ["fasting"]);
   const [logs, setLogs] = useLocalStorage("moon-logs", {});
   const [intake, setIntake] = useLocalStorage("moon-intake", null);

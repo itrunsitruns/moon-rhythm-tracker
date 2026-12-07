@@ -1,14 +1,15 @@
 // Pins down the CURRENT behaviour of src/cycle.js (step 3 of
 // docs/moonyou-golden-path-lean.md). Nothing here changes the logic.
-// Tests whose name says 「現況，待決定」 record behaviour that has not been
-// decided on purpose yet; when it is decided, change the code and the test
-// together and say why.
+// Tests whose name says 「已決定」 pin product decisions (Φiaööna,
+// 2026-12-07). To change one, change the code and the test together and
+// record why.
 //
 // Run in three time zones with `npm run test:tz`; results must be identical.
 import { describe, test, expect } from "vitest";
 import {
   addDays, daysBetween, isoDate, parseLocal,
   getPhase, getCycleDay, getCycleStart, getFertilityLevel,
+  normalizeCycleLen, isValidDateString,
 } from "./cycle";
 
 const START = parseLocal("2026-01-01");
@@ -84,10 +85,12 @@ describe("21-day cycle (shortest)", () => {
       expect(p[d].fert).toBe(d >= 2 && d <= 8 ? "high" : "low");
     }
   });
-  test("現況，待決定：days 2–5 are menstrual by phase but fertility high", () => {
+  // 已決定 2026-12-07: short cycles can conceive at the end of a period, so the
+  // phase stays "menstrual" and fertility is still shown as high.
+  test("已決定：days 2–5 are menstrual by phase AND fertility high", () => {
     for (let d = 2; d <= 5; d++) expect(p[d]).toEqual({ phase: "menstrual", fert: "high" });
   });
-  test("現況，待決定：the same overlap for 22, 23, 24 days; none from 25 up", () => {
+  test("已決定：the same overlap for 22, 23, 24 days; none from 25 up", () => {
     const overlap = (len) => {
       const q = phasesFor(len);
       return Object.keys(q).map(Number)
@@ -157,32 +160,40 @@ describe("time zones", () => {
   });
 });
 
-describe("edge inputs — 現況，待決定", () => {
+describe("edge inputs — 已決定 2026-12-07", () => {
   const d4 = dayN(4);
-  // cycleLen 0: diff % 0 is NaN. Nothing throws; the app would show no phase
-  // colour ("safe"), cycle day NaN, and getCycleStart an Invalid Date.
-  test("現況，待決定：cycleLen 0 → safe / NaN / none / Invalid Date", () => {
-    expect(getPhase(d4, START, 0)).toBe("safe");
-    expect(getCycleDay(d4, START, 0)).toBeNaN();
-    expect(getFertilityLevel(d4, START, 0)).toBe("none");
-    expect(Number.isNaN(getCycleStart(d4, START, 0).getTime())).toBe(true);
+  test("normalizeCycleLen: 21–40 kept, out of range clamped, invalid → 28", () => {
+    for (let len = 21; len <= 40; len++) expect(normalizeCycleLen(len)).toBe(len);
+    expect(normalizeCycleLen(5)).toBe(21);
+    expect(normalizeCycleLen(20)).toBe(21);
+    expect(normalizeCycleLen(41)).toBe(40);
+    expect(normalizeCycleLen(365)).toBe(40);
+    expect(normalizeCycleLen(28.6)).toBe(29);
+    for (const bad of [0, -5, NaN, Infinity, -Infinity, "28", "abc", null, undefined, {}]) {
+      expect(normalizeCycleLen(bad)).toBe(28);
+    }
   });
-  test("現況，待決定：cycleLen NaN → same as 0", () => {
-    expect(getPhase(d4, START, NaN)).toBe("safe");
-    expect(getCycleDay(d4, START, NaN)).toBeNaN();
-    expect(getFertilityLevel(d4, START, NaN)).toBe("none");
-    expect(Number.isNaN(getCycleStart(d4, START, NaN).getTime())).toBe(true);
+  test("core functions never return NaN or an Invalid Date for any cycleLen", () => {
+    for (const bad of [0, -5, NaN, "28", null, undefined, 5, 99]) {
+      const len = normalizeCycleLen(bad);
+      expect(getPhase(d4, START, bad)).toBe(getPhase(d4, START, len));
+      expect(getCycleDay(d4, START, bad)).toBe(getCycleDay(d4, START, len));
+      expect(getFertilityLevel(d4, START, bad)).toBe(getFertilityLevel(d4, START, len));
+      expect(Number.isNaN(getCycleStart(d4, START, bad).getTime())).toBe(false);
+    }
+    expect(getCycleDay(d4, START, 0)).toBe(4);
+    expect(getPhase(d4, START, 0)).toBe("menstrual");
   });
-  // cycleLen −5: no NaN, but meaningless numbers: day 4 still says
-  // "menstrual", and getCycleStart jumps 5 days *forward* to 2026-01-06.
-  test("現況，待決定：cycleLen −5 → plausible-looking but wrong values", () => {
-    expect(getPhase(d4, START, -5)).toBe("menstrual");
-    expect(getCycleDay(d4, START, -5)).toBe(4);
-    expect(getFertilityLevel(d4, START, -5)).toBe("low");
-    expect(isoDate(getCycleStart(d4, START, -5))).toBe("2026-01-06");
+  test("isValidDateString: only real YYYY-MM-DD dates", () => {
+    for (const ok of ["2026-01-01", "2026-12-31", "2028-02-29"]) expect(isValidDateString(ok)).toBe(true);
+    for (const bad of ["2026-13-45", "2026-02-30", "2027-02-29", "2026-00-10", "2026-1-1",
+                       "", "abc", null, undefined, 20260101]) {
+      expect(isValidDateString(bad)).toBe(false);
+    }
   });
-  // parseLocal does not validate: month 13 / day 45 rolls over silently.
-  test("現況，待決定：parseLocal('2026-13-45') silently becomes 2027-02-14", () => {
-    expect(isoDate(parseLocal("2026-13-45"))).toBe("2027-02-14");
+  test("parseLocal: an invalid date gives an Invalid Date, never a rolled-over one", () => {
+    expect(isoDate(parseLocal("2026-12-07"))).toBe("2026-12-07");
+    expect(Number.isNaN(parseLocal("2026-13-45").getTime())).toBe(true);
+    expect(Number.isNaN(parseLocal("2026-02-30").getTime())).toBe(true);
   });
 });
