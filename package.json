@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:tz": "TZ=Asia/Taipei vitest run && TZ=America/Los_Angeles vitest run && TZ=UTC vitest run"
+    "test:tz": "TZ=Asia/Taipei vitest run && TZ=America/Los_Angeles vitest run && TZ=UTC vitest run",
+    "check:rules": "bash scripts/check-rules.sh"
   },
   "dependencies": {
     "astronomy-engine": "^2.1.19",
