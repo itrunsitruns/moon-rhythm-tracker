@@ -324,10 +324,24 @@ function AstroCard() {
 // ══════════════════════════════════
 // ── Daily Tarot card ──
 // ══════════════════════════════════
+// Local calendar date, re-checked once a minute and when the app comes back
+// to the foreground, so a page left open past midnight moves to the new day.
+function useLocalDay() {
+  const [day, setDay] = useState(() => isoDate(new Date()));
+  useEffect(() => {
+    const check = () => setDay(isoDate(new Date()));
+    const id = setInterval(check, 60000);
+    document.addEventListener("visibilitychange", check);
+    return () => { clearInterval(id); document.removeEventListener("visibilitychange", check); };
+  }, []);
+  return day;
+}
+
 function TarotCard() {
   const { t, lang } = useLang();
   const [seed] = useState(getPersonalSeed);
-  const draw = useMemo(() => getDailyDraw(new Date(), seed), [seed]);
+  const day = useLocalDay();
+  const draw = useMemo(() => getDailyDraw(parseLocal(day), seed), [seed, day]);
   const [revealedDay, setRevealedDay] = useLocalStorage("moon-tarotRevealed", "");
   const revealed = revealedDay === draw.dayKey;
 
