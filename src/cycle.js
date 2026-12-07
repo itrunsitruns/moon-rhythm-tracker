@@ -84,7 +84,32 @@ function getFertilityLevel(date, periodStart, cycleLen) {
   return day >= ovDay - 5 && day <= ovDay + 1 ? "high" : "low";
 }
 
+// Reminder dates for calendar export (Google Calendar sync and .ics download
+// both use this, so they always agree). Local calendar dates, "YYYY-MM-DD".
+// Offsets from each cycle's day 1 are unchanged from the original exporters:
+//   fertile    +ovDay−6  → first day of the estimated fertile window
+//   fasting    +5       → cycle day 6
+//   periodWarn +cycleLen−2 → 2 days before the next cycle starts
+// periodStart: "YYYY-MM-DD" string or Date. Invalid start → [].
+function getReminderDates({ periodStart, cycleLen, numCycles }) {
+  cycleLen = normalizeCycleLen(cycleLen);
+  const start = typeof periodStart === "string" ? parseLocal(periodStart) : dayStart(periodStart);
+  if (Number.isNaN(start.getTime())) return [];
+  const ovDay = cycleLen - 14;
+  const out = [];
+  for (let c = 0; c < numCycles; c++) {
+    const cycleStart = addDays(start, c * cycleLen);
+    out.push({
+      fertile: isoDate(addDays(cycleStart, ovDay - 6)),
+      fasting: isoDate(addDays(cycleStart, 5)),
+      periodWarn: isoDate(addDays(cycleStart, cycleLen - 2)),
+    });
+  }
+  return out;
+}
+
 export {
+  getReminderDates,
   CYCLE_MIN, CYCLE_MAX, CYCLE_DEFAULT, normalizeCycleLen, isValidDateString,
   addDays, dayStart, daysBetween, fmt, isoDate, parseLocal,
   getPhase, getCycleDay, getCycleStart, getPrevPhase, getFertilityLevel,

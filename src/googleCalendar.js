@@ -2,6 +2,7 @@
  * Google Calendar integration via OAuth 2.0 + Calendar API v3.
  * Also provides .ics file generation as a fallback.
  */
+import { getReminderDates, parseLocal, addDays, isoDate } from "./cycle";
 
 const SCOPES = "https://www.googleapis.com/auth/calendar.events";
 const DISCOVERY_DOC = "https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest";
@@ -83,7 +84,8 @@ async function createEvent({ summary, description, date, colorId }) {
       summary,
       description,
       start: { date },
-      end: { date },
+      // Google Calendar's end is exclusive: a one-day all-day event ends the next day.
+      end: { date: nextDate(date) },
       colorId,
       reminders: {
         useDefault: false,
@@ -94,6 +96,27 @@ async function createEvent({ summary, description, date, colorId }) {
     },
   });
   return resp.result;
+}
+
+/** "YYYY-MM-DD" → the following local calendar day, "YYYY-MM-DD". */
+export function nextDate(date) {
+  return isoDate(addDays(parseLocal(date), 1));
+}
+
+/**
+ * The reminder events for both exporters, from getReminderDates (src/cycle.js).
+ * Each: { date: "YYYY-MM-DD", summary, description, colorId }.
+ */
+export function buildReminderEvents({ periodStart, cycleLen, numCycles, t }) {
+  const events = [];
+  getReminderDates({ periodStart, cycleLen, numCycles }).forEach((r) => {
+    events.push(
+      { date: r.fertile, summary: t("event.fertile"), description: t("tip.ovulation"), colorId: "11" }, // tomato
+      { date: r.fasting, summary: t("event.fasting"), description: t("tip.follicular_gold"), colorId: "5" }, // banana
+      { date: r.periodWarn, summary: t("event.period"), description: t("tip.menstrual"), colorId: "6" }, // tangerine
+    );
+  });
+  return events;
 }
 
 /**
@@ -114,44 +137,8 @@ export async function syncToGoogleCalendar({ periodStart, cycleLen, numCycles = 
   await requestAccessToken();
 
   let count = 0;
-  const start = new Date(periodStart + "T00:00:00");
-
-  for (let c = 0; c < numCycles; c++) {
-    const cycleStart = new Date(start);
-    cycleStart.setDate(cycleStart.getDate() + c * cycleLen);
-    const ovDay = cycleLen - 14;
-
-    // 1) Fertile window warning: 1 day before danger starts (ovDay - 6)
-    const fertileWarnDate = new Date(cycleStart);
-    fertileWarnDate.setDate(fertileWarnDate.getDate() + ovDay - 6);
-    await createEvent({
-      summary: t("event.fertile"),
-      description: t("tip.ovulation"),
-      date: fertileWarnDate.toISOString().split("T")[0],
-      colorId: "11", // tomato
-    });
-    count++;
-
-    // 2) Golden fasting window: cycle day 6
-    const fastingDate = new Date(cycleStart);
-    fastingDate.setDate(fastingDate.getDate() + 5); // day 6
-    await createEvent({
-      summary: t("event.fasting"),
-      description: t("tip.follicular_gold"),
-      date: fastingDate.toISOString().split("T")[0],
-      colorId: "5", // banana
-    });
-    count++;
-
-    // 3) Period coming: 2 days before next cycle starts
-    const periodWarnDate = new Date(cycleStart);
-    periodWarnDate.setDate(periodWarnDate.getDate() + cycleLen - 2);
-    await createEvent({
-      summary: t("event.period"),
-      description: t("tip.menstrual"),
-      date: periodWarnDate.toISOString().split("T")[0],
-      colorId: "6", // tangerine
-    });
+  for (const ev of buildReminderEvents({ periodStart, cycleLen, numCycles, t })) {
+    await createEvent({ summary: ev.summary, description: ev.description, date: ev.date, colorId: ev.colorId });
     count++;
   }
 
@@ -162,7 +149,7 @@ export async function syncToGoogleCalendar({ periodStart, cycleLen, numCycles = 
 
 function icsDate(d) {
   // YYYYMMDD for all-day events
-  const dt = typeof d === "string" ? new Date(d + "T00:00:00") : d;
+  const dt = typeof d === "string" ? parseLocal(d) : d;
   const y = dt.getFullYear();
   const m = String(dt.getMonth() + 1).padStart(2, "0");
   const day = String(dt.getDate()).padStart(2, "0");
@@ -170,46 +157,19 @@ function icsDate(d) {
 }
 
 function icsNextDay(d) {
-  const dt = typeof d === "string" ? new Date(d + "T00:00:00") : new Date(d);
-  dt.setDate(dt.getDate() + 1);
-  return icsDate(dt);
+  return icsDate(addDays(typeof d === "string" ? parseLocal(d) : d, 1));
 }
 
 /**
  * Generate an .ics file content and trigger download.
  */
 export function downloadICS({ periodStart, cycleLen, numCycles = 6, t }) {
-  const events = [];
-  const start = new Date(periodStart + "T00:00:00");
-  const now = new Date().toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
-
-  for (let c = 0; c < numCycles; c++) {
-    const cycleStart = new Date(start);
-    cycleStart.setDate(cycleStart.getDate() + c * cycleLen);
-    const ovDay = cycleLen - 14;
-
-    const fertileWarnDate = new Date(cycleStart);
-    fertileWarnDate.setDate(fertileWarnDate.getDate() + ovDay - 6);
-
-    const fastingDate = new Date(cycleStart);
-    fastingDate.setDate(fastingDate.getDate() + 5);
-
-    const periodWarnDate = new Date(cycleStart);
-    periodWarnDate.setDate(periodWarnDate.getDate() + cycleLen - 2);
-
-    const items = [
-      { date: fertileWarnDate, summary: t("event.fertile"), desc: t("tip.ovulation") },
-      { date: fastingDate, summary: t("event.fasting"), desc: t("tip.follicular_gold") },
-      { date: periodWarnDate, summary: t("event.period"), desc: t("tip.menstrual") },
-    ];
-
-    items.forEach((item, i) => {
-      const uid = `moon-rhythm-${c}-${i}-${Date.now()}@moonrhythm`;
-      events.push(
-        `BEGIN:VEVENT\r\nUID:${uid}\r\nDTSTAMP:${now}\r\nDTSTART;VALUE=DATE:${icsDate(item.date)}\r\nDTEND;VALUE=DATE:${icsNextDay(item.date)}\r\nSUMMARY:${item.summary}\r\nDESCRIPTION:${item.desc}\r\nBEGIN:VALARM\r\nTRIGGER:-PT8H\r\nACTION:DISPLAY\r\nDESCRIPTION:${item.summary}\r\nEND:VALARM\r\nEND:VEVENT`
-      );
-    });
-  }
+  const now = new Date().toISOString().replace(/[-:]/g, "").split(".")[0] + "Z"; // DTSTAMP is UTC by spec
+  const events = buildReminderEvents({ periodStart, cycleLen, numCycles, t }).map((item, k) => {
+    const c = Math.floor(k / 3), i = k % 3;
+    const uid = `moon-rhythm-${c}-${i}-${Date.now()}@moonrhythm`;
+    return `BEGIN:VEVENT\r\nUID:${uid}\r\nDTSTAMP:${now}\r\nDTSTART;VALUE=DATE:${icsDate(item.date)}\r\nDTEND;VALUE=DATE:${icsNextDay(item.date)}\r\nSUMMARY:${item.summary}\r\nDESCRIPTION:${item.description}\r\nBEGIN:VALARM\r\nTRIGGER:-PT8H\r\nACTION:DISPLAY\r\nDESCRIPTION:${item.summary}\r\nEND:VALARM\r\nEND:VEVENT`;
+  });
 
   const ics = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Moon Rhythm Tracker//EN\r\nCALSCALE:GREGORIAN\r\nMETHOD:PUBLISH\r\n${events.join("\r\n")}\r\nEND:VCALENDAR`;
 
